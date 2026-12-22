@@ -1,0 +1,100 @@
+# Compila el mod de Geode para Windows, macOS, iOS, Android 32 y Android 64 bits
+# a partir de un ZIP subido a la raíz del repositorio, y lo junta en UN solo .geode.
+#
+# 1) Sube aquí tu .zip (con mod.json, CMakeLists.txt y src/ dentro). Que sea el único .zip.
+# 2) Este workflow lo descomprime, compila todas las plataformas y deja el .geode como "artifact".
+# Este archivo debe estar en:  .github/workflows/build-mod.yml
+
+name: Build mod desde ZIP (todas las plataformas)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-mod.yml'
+
+jobs:
+  prepare:
+    name: Descomprimir el ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descomprimir el ZIP del mod
+        shell: bash
+        run: |
+          set -e
+          ZIP=$(ls -1t *.zip 2>/dev/null | head -n 1 || true)
+          if [ -z "$ZIP" ]; then
+            echo "No hay ningún .zip en la raíz del repositorio"
+            exit 1
+          fi
+          echo "Usando: $ZIP"
+          rm -rf /tmp/pkg && mkdir -p /tmp/pkg
+          unzip -q -o "$ZIP" -d /tmp/pkg
+          SRC=/tmp/pkg
+          if [ ! -f "$SRC/mod.json" ]; then
+            MJ=$(find /tmp/pkg -name mod.json -not -path '*/__MACOSX/*' | head -n 1)
+            if [ -z "$MJ" ]; then
+              echo "El ZIP no contiene mod.json"
+              exit 1
+            fi
+            SRC=$(dirname "$MJ")
+          fi
+          rm -rf mod_src && mkdir -p mod_src
+          cp -r "$SRC"/. mod_src/
+          ls -la mod_src
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-source
+          path: mod_src
+
+  build:
+    name: ${{ matrix.config.name }}
+    needs: prepare
+    runs-on: ${{ matrix.config.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+          - name: iOS
+            os: macos-latest
+            target: iOS
+          - name: Android32
+            os: ubuntu-latest
+            target: Android32
+          - name: Android64
+            os: ubuntu-latest
+            target: Android64
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mod-source
+          path: mod_src
+
+      - name: Compilar el mod
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          path: mod_src
+          combine: true
+          target: ${{ matrix.config.target }}
+
+  package:
+    name: Juntar todo en un .geode
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: geode-sdk/build-geode-mod/combine@main
+        id: build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aspect-anticheat
+          path: ${{ steps.build.outputs.build-output }}
